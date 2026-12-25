@@ -22,6 +22,8 @@ import java.util.stream.Collectors;
 
 @Service
 public class EntryService {
+    private static final BigDecimal CHANTING_DAILY_CAP = new BigDecimal("72.00");
+
     private final SadhanaEntryRepository entryRepo;
     private final ActivityRepository activityRepo;
     private final ScoringEngine scoringEngine;
@@ -52,12 +54,19 @@ public class EntryService {
         entry.getItems().clear();
 
         BigDecimal total = BigDecimal.ZERO;
+        BigDecimal chantingTotal = BigDecimal.ZERO;
+
         for (ItemInput input : req.items()) {
             Activity act = activities.get(input.activityId());
             if (act == null || !act.isActive()) {
                 throw new AppException(HttpStatus.BAD_REQUEST, "Invalid or inactive activity: " + input.activityId());
             }
             BigDecimal pts = scoringEngine.score(act, input.numericValue(), input.booleanValue(), input.timeValue());
+            if (act.getCode() != null && act.getCode().startsWith("CHANTING_")) {
+                BigDecimal remaining = CHANTING_DAILY_CAP.subtract(chantingTotal).max(BigDecimal.ZERO);
+                pts = pts.min(remaining);
+                chantingTotal = chantingTotal.add(pts);
+            }
             SadhanaEntryItem item = new SadhanaEntryItem();
             item.setEntry(entry);
             item.setActivityId(act.getId());
