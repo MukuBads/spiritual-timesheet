@@ -1,0 +1,24 @@
+# Stage 1: Build React + Vite frontend
+FROM node:20-alpine AS frontend-build
+WORKDIR /app/frontend
+COPY frontend/package.json ./
+RUN npm install
+COPY frontend/ ./
+RUN npm run build
+
+# Stage 2: Build Spring Boot jar with static frontend bundled
+FROM maven:3.9-eclipse-temurin-21-alpine AS backend-build
+WORKDIR /app/backend
+COPY backend/pom.xml ./
+RUN mvn dependency:go-offline -B
+COPY backend/src ./src
+COPY --from=frontend-build /app/frontend/dist ./src/main/resources/static
+RUN mvn package -DskipTests -B
+
+# Stage 3: Slim JRE runtime (stateless, fast cold start)
+FROM eclipse-temurin:21-jre-alpine
+WORKDIR /app
+COPY --from=backend-build /app/backend/target/*.jar app.jar
+ENV PORT=80
+EXPOSE 80
+ENTRYPOINT ["java", "-XX:+UseContainerSupport", "-XX:MaxRAMPercentage=75.0", "-jar", "/app/app.jar"]

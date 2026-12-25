@@ -1,0 +1,48 @@
+server:
+  port: ${PORT:80}
+  forward-headers-strategy: framework
+
+spring:
+  application:
+    name: spiritual-timesheet
+  main:
+    lazy-initialization: true
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 5
+      minimum-idle: 1
+      idle-timeout: 30000
+      connection-timeout: 10000
+      max-lifetime: 600000
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: true
+    url: ${FLYWAY_URL:${DB_URL}}
+    user: ${DB_USER}
+    password: ${DB_PASSWORD}
+    locations: classpath:db/migration
+
+app:
+  security:
+    jwt-secret: ${JWT_SECRET}
+    jwt-expiration-seconds: ${JWT_EXPIRATION_SECONDS:86400}
+    cookie-secure: ${COOKIE_SECURE:true}
+    rate-limit:
+      max-attempts: 5
+      window-minutes: 15
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
