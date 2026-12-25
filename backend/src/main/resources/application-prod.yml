@@ -1,0 +1,6 @@
+spring:
+  flyway:
+    enabled: ${FLYWAY_ENABLED:false}
+  jpa:
+    hibernate:
+      ddl-auto: none
