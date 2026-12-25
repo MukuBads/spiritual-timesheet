@@ -27,6 +27,8 @@ spring:
           time_zone: UTC
   flyway:
     enabled: true
+    baseline-on-migrate: true
+    baseline-version: 0
     url: ${FLYWAY_URL:${DB_URL}}
     user: ${DB_USER}
     password: ${DB_PASSWORD}
