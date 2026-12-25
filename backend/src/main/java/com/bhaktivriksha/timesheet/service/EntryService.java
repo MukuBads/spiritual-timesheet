@@ -23,6 +23,9 @@ import java.util.stream.Collectors;
 @Service
 public class EntryService {
     private static final BigDecimal CHANTING_DAILY_CAP = new BigDecimal("72.00");
+    private static final BigDecimal MAX_ROUNDS_PER_SLOT = new BigDecimal("192");
+    private static final BigDecimal MAX_READING_MINUTES = new BigDecimal("720");
+    private static final int MAX_NOTES_LENGTH = 500;
 
     private final SadhanaEntryRepository entryRepo;
     private final ActivityRepository activityRepo;
@@ -37,8 +40,12 @@ public class EntryService {
     @Transactional
     public EntryView upsert(UUID userId, UpsertEntryRequest req) {
         if (req.entryDate().isAfter(LocalDate.now())) {
-            throw new AppException(HttpStatus.BAD_REQUEST, "Cannot log entries for future dates");
+            throw new AppException(HttpStatus.BAD_REQUEST, "Cannot log sadhana for a future date.");
         }
+        if (req.notes() != null && req.notes().length() > MAX_NOTES_LENGTH) {
+            throw new AppException(HttpStatus.BAD_REQUEST, "Notes cannot exceed " + MAX_NOTES_LENGTH + " characters.");
+        }
+
         Map<UUID, Activity> activities = activityRepo.findAll().stream()
                 .collect(Collectors.toMap(Activity::getId, Function.identity()));
 
@@ -50,23 +57,32 @@ public class EntryService {
                     return e;
                 });
 
-        entry.setNotes(req.notes());
+        String cleanNotes = req.notes() == null ? null : req.notes().trim();
+        entry.setNotes(cleanNotes != null && cleanNotes.isEmpty() ? null : cleanNotes);
         entry.getItems().clear();
 
+        Set<UUID> seenActivities = new HashSet<>();
         BigDecimal total = BigDecimal.ZERO;
         BigDecimal chantingTotal = BigDecimal.ZERO;
 
         for (ItemInput input : req.items()) {
+            if (!seenActivities.add(input.activityId())) {
+                throw new AppException(HttpStatus.BAD_REQUEST, "Duplicate activity submitted in daily entry.");
+            }
             Activity act = activities.get(input.activityId());
             if (act == null || !act.isActive()) {
                 throw new AppException(HttpStatus.BAD_REQUEST, "Invalid or inactive activity: " + input.activityId());
             }
+
+            validateItemValue(act, input);
+
             BigDecimal pts = scoringEngine.score(act, input.numericValue(), input.booleanValue(), input.timeValue());
-            if (act.getCode() != null && act.getCode().startsWith("CHANTING_")) {
+            if (isChantingActivity(act)) {
                 BigDecimal remaining = CHANTING_DAILY_CAP.subtract(chantingTotal).max(BigDecimal.ZERO);
                 pts = pts.min(remaining);
                 chantingTotal = chantingTotal.add(pts);
             }
+
             SadhanaEntryItem item = new SadhanaEntryItem();
             item.setEntry(entry);
             item.setActivityId(act.getId());
@@ -77,9 +93,44 @@ public class EntryService {
             entry.getItems().add(item);
             total = total.add(pts);
         }
+
         entry.setTotalPoints(total);
         SadhanaEntry saved = entryRepo.save(entry);
         return toView(saved);
+    }
+
+    private void validateItemValue(Activity act, ItemInput input) {
+        BigDecimal val = input.numericValue();
+        if (val == null) return;
+
+        if (val.compareTo(BigDecimal.ZERO) < 0) {
+            throw new AppException(HttpStatus.BAD_REQUEST, act.getName() + " cannot be negative.");
+        }
+
+        boolean wholeNumberRequired = isChantingActivity(act)
+                || isReadingActivity(act)
+                || "rounds".equalsIgnoreCase(act.getUnit())
+                || "mins".equalsIgnoreCase(act.getUnit());
+
+        if (wholeNumberRequired && val.stripTrailingZeros().scale() > 0) {
+            throw new AppException(HttpStatus.BAD_REQUEST, act.getName() + " must be a whole number (no decimals).");
+        }
+
+        if (isChantingActivity(act) && val.compareTo(MAX_ROUNDS_PER_SLOT) > 0) {
+            throw new AppException(HttpStatus.BAD_REQUEST, act.getName() + " cannot exceed " + MAX_ROUNDS_PER_SLOT + " rounds.");
+        }
+
+        if (isReadingActivity(act) && val.compareTo(MAX_READING_MINUTES) > 0) {
+            throw new AppException(HttpStatus.BAD_REQUEST, act.getName() + " cannot exceed " + MAX_READING_MINUTES + " minutes.");
+        }
+    }
+
+    private boolean isChantingActivity(Activity act) {
+        return act.getCode() != null && act.getCode().toUpperCase(Locale.ROOT).startsWith("CHANTING_");
+    }
+
+    private boolean isReadingActivity(Activity act) {
+        return act.getCode() != null && "BOOK_READING".equalsIgnoreCase(act.getCode());
     }
 
     @Transactional(readOnly = true)
